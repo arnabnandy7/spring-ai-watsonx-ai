@@ -26,7 +26,7 @@ import org.springframework.ai.util.JsonHelper;
  * Unit tests for {@link WatsonxAiTextToSpeechRequest}.
  *
  * @author Arnab Nandy
- * @since 1.2.0
+ * @since 2.2.0
  */
 class WatsonxAiTextToSpeechRequestTest {
 
@@ -36,40 +36,60 @@ class WatsonxAiTextToSpeechRequestTest {
 	void createValidRequest() {
 		WatsonxAiTextToSpeechRequest request = WatsonxAiTextToSpeechRequest.builder()
 			.input("Hello, world!")
-			.model("ibm/granite-speech")
-			.voice("en-US_AllisonV3Voice")
+			.model("tts-model")
+			.voice("tts-voice")
 			.speed(1.25)
 			.responseFormat("mp3")
 			.instructions("Speak in a friendly tone")
-			.projectId("test-project-id")
-			.spaceId("test-space-id")
+			.streamFormat(WatsonxAiTextToSpeechRequest.STREAM_FORMAT_AUDIO)
 			.build();
 
 		assertThat(request.input()).isEqualTo("Hello, world!");
-		assertThat(request.model()).isEqualTo("ibm/granite-speech");
-		assertThat(request.voice()).isEqualTo("en-US_AllisonV3Voice");
+		assertThat(request.model()).isEqualTo("tts-model");
+		assertThat(request.voice()).isEqualTo("tts-voice");
 		assertThat(request.speed()).isEqualTo(1.25);
 		assertThat(request.responseFormat()).isEqualTo("mp3");
 		assertThat(request.instructions()).isEqualTo("Speak in a friendly tone");
-		assertThat(request.projectId()).isEqualTo("test-project-id");
-		assertThat(request.spaceId()).isEqualTo("test-space-id");
+		assertThat(request.streamFormat()).isEqualTo("audio");
 	}
 
 	@Test
 	void emptyInputThrowsException() {
-		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input("").build())
+		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input("").model("m").voice("v").build())
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("input must not be empty");
 
-		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input(null).build())
+		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input(null).model("m").voice("v").build())
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("input must not be empty");
+	}
+
+	@Test
+	void missingModelThrowsException() {
+		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input("Hello").voice("v").build())
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("model must not be empty");
+
+		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input("Hello").model("  ").voice("v").build())
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("model must not be empty");
+	}
+
+	@Test
+	void missingVoiceThrowsException() {
+		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input("Hello").model("m").build())
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("voice must not be empty");
+
+		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input("Hello").model("m").voice("  ").build())
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("voice must not be empty");
 	}
 
 	@Test
 	void inputExceedingMaxLengthThrowsException() {
 		String longInput = "a".repeat(4097);
-		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input(longInput).build())
+		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input(longInput).model("m").voice("v").build())
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("input must not exceed 4096 characters");
 	}
@@ -77,27 +97,43 @@ class WatsonxAiTextToSpeechRequestTest {
 	@Test
 	void inputAtMaxLengthSucceeds() {
 		String maxInput = "a".repeat(4096);
-		WatsonxAiTextToSpeechRequest request = WatsonxAiTextToSpeechRequest.builder().input(maxInput).build();
+		WatsonxAiTextToSpeechRequest request = WatsonxAiTextToSpeechRequest.builder()
+			.input(maxInput)
+			.model("m")
+			.voice("v")
+			.build();
 		assertThat(request.input()).hasSize(4096);
 	}
 
 	@Test
 	void speedOutOfRangeThrowsException() {
-		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input("test").speed(0.24).build())
+		assertThatThrownBy(
+				() -> WatsonxAiTextToSpeechRequest.builder().input("test").model("m").voice("v").speed(0.24).build())
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("speed must be between 0.25 and 4.0");
 
-		assertThatThrownBy(() -> WatsonxAiTextToSpeechRequest.builder().input("test").speed(4.01).build())
+		assertThatThrownBy(
+				() -> WatsonxAiTextToSpeechRequest.builder().input("test").model("m").voice("v").speed(4.01).build())
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("speed must be between 0.25 and 4.0");
 	}
 
 	@Test
 	void speedBoundaryValuesSucceed() {
-		WatsonxAiTextToSpeechRequest reqMin = WatsonxAiTextToSpeechRequest.builder().input("test").speed(0.25).build();
+		WatsonxAiTextToSpeechRequest reqMin = WatsonxAiTextToSpeechRequest.builder()
+			.input("test")
+			.model("m")
+			.voice("v")
+			.speed(0.25)
+			.build();
 		assertThat(reqMin.speed()).isEqualTo(0.25);
 
-		WatsonxAiTextToSpeechRequest reqMax = WatsonxAiTextToSpeechRequest.builder().input("test").speed(4.0).build();
+		WatsonxAiTextToSpeechRequest reqMax = WatsonxAiTextToSpeechRequest.builder()
+			.input("test")
+			.model("m")
+			.voice("v")
+			.speed(4.0)
+			.build();
 		assertThat(reqMax.speed()).isEqualTo(4.0);
 	}
 
@@ -106,12 +142,11 @@ class WatsonxAiTextToSpeechRequestTest {
 		WatsonxAiTextToSpeechRequest original = WatsonxAiTextToSpeechRequest.builder()
 			.input("Speech text")
 			.model("tts-model")
-			.voice("alloy")
+			.voice("tts-voice")
 			.speed(1.0)
 			.responseFormat("wav")
 			.instructions("slow")
-			.projectId("proj-1")
-			.spaceId("space-1")
+			.streamFormat("audio")
 			.build();
 
 		WatsonxAiTextToSpeechRequest copy = original.toBuilder().build();
@@ -122,8 +157,7 @@ class WatsonxAiTextToSpeechRequestTest {
 		assertThat(copy.speed()).isEqualTo(original.speed());
 		assertThat(copy.responseFormat()).isEqualTo(original.responseFormat());
 		assertThat(copy.instructions()).isEqualTo(original.instructions());
-		assertThat(copy.projectId()).isEqualTo(original.projectId());
-		assertThat(copy.spaceId()).isEqualTo(original.spaceId());
+		assertThat(copy.streamFormat()).isEqualTo(original.streamFormat());
 	}
 
 	@Test
@@ -135,7 +169,7 @@ class WatsonxAiTextToSpeechRequestTest {
 			.speed(1.5)
 			.responseFormat("opus")
 			.instructions("instruct-1")
-			.projectId("proj-1")
+			.streamFormat("audio")
 			.build();
 
 		String json = this.jsonHelper.toJson(request);
@@ -146,7 +180,8 @@ class WatsonxAiTextToSpeechRequestTest {
 		assertThat(json).contains("\"speed\":1.5");
 		assertThat(json).contains("\"response_format\":\"opus\"");
 		assertThat(json).contains("\"instructions\":\"instruct-1\"");
-		assertThat(json).contains("\"project_id\":\"proj-1\"");
+		assertThat(json).contains("\"stream_format\":\"audio\"");
+		assertThat(json).doesNotContain("project_id");
 		assertThat(json).doesNotContain("space_id");
 	}
 

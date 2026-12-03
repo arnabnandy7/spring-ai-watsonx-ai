@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -33,7 +34,6 @@ import org.springframework.ai.audio.tts.TextToSpeechMessage;
 import org.springframework.ai.audio.tts.TextToSpeechPrompt;
 import org.springframework.ai.audio.tts.TextToSpeechResponse;
 import org.springframework.ai.retry.RetryUtils;
-import org.springframework.core.retry.RetryTemplate;
 import org.springframework.http.ResponseEntity;
 import reactor.core.publisher.Flux;
 
@@ -41,7 +41,7 @@ import reactor.core.publisher.Flux;
  * Unit tests for {@link WatsonxAiTextToSpeechModel}.
  *
  * @author Arnab Nandy
- * @since 1.2.0
+ * @since 2.2.0
  */
 class WatsonxAiTextToSpeechModelTest {
 
@@ -55,8 +55,8 @@ class WatsonxAiTextToSpeechModelTest {
 	void setUp() {
 		this.textToSpeechApi = mock(WatsonxAiTextToSpeechApi.class);
 		this.defaultOptions = WatsonxAiTextToSpeechOptions.builder()
-			.model("ibm/granite-speech")
-			.voice("en-US_AllisonV3Voice")
+			.model("tts-model")
+			.voice("tts-voice")
 			.speed(1.0)
 			.responseFormat("mp3")
 			.build();
@@ -133,10 +133,11 @@ class WatsonxAiTextToSpeechModelTest {
 
 			WatsonxAiTextToSpeechRequest capturedRequest = captor.getValue();
 			assertThat(capturedRequest.input()).isEqualTo("Hello, watsonx!");
-			assertThat(capturedRequest.model()).isEqualTo("ibm/granite-speech");
-			assertThat(capturedRequest.voice()).isEqualTo("en-US_AllisonV3Voice");
+			assertThat(capturedRequest.model()).isEqualTo("tts-model");
+			assertThat(capturedRequest.voice()).isEqualTo("tts-voice");
 			assertThat(capturedRequest.speed()).isEqualTo(1.0);
 			assertThat(capturedRequest.responseFormat()).isEqualTo("mp3");
+			assertThat(capturedRequest.streamFormat()).isNull();
 		}
 
 		@Test
@@ -170,6 +171,28 @@ class WatsonxAiTextToSpeechModelTest {
 		}
 
 		@Test
+		void callWithoutModelFailsEarly() {
+			WatsonxAiTextToSpeechModel modelWithoutDefaults = new WatsonxAiTextToSpeechModel(textToSpeechApi,
+					WatsonxAiTextToSpeechOptions.builder().voice("tts-voice").build());
+
+			assertThatThrownBy(() -> modelWithoutDefaults.call(new TextToSpeechPrompt("Hello")))
+				.isInstanceOf(IllegalArgumentException.class)
+				.hasMessageContaining("speech model must be configured");
+			verifyNoInteractions(textToSpeechApi);
+		}
+
+		@Test
+		void callWithoutVoiceFailsEarly() {
+			WatsonxAiTextToSpeechModel modelWithoutDefaults = new WatsonxAiTextToSpeechModel(textToSpeechApi,
+					WatsonxAiTextToSpeechOptions.builder().model("tts-model").build());
+
+			assertThatThrownBy(() -> modelWithoutDefaults.call(new TextToSpeechPrompt("Hello")))
+				.isInstanceOf(IllegalArgumentException.class)
+				.hasMessageContaining("voice must be configured");
+			verifyNoInteractions(textToSpeechApi);
+		}
+
+		@Test
 		void callWithEmptyResponseBodyReturnsEmptyByteArray() {
 			when(textToSpeechApi.textToSpeech(any())).thenReturn(ResponseEntity.ok(null));
 
@@ -185,7 +208,7 @@ class WatsonxAiTextToSpeechModelTest {
 			when(textToSpeechApi.textToSpeech(any())).thenReturn(ResponseEntity.ok(expectedAudio));
 
 			WatsonxAiTextToSpeechOptions runtimeOptions = WatsonxAiTextToSpeechOptions.builder()
-				.voice("en-US_MichaelV3Voice")
+				.voice("override-voice")
 				.speed(1.5)
 				.responseFormat("wav")
 				.instructions("Speak slowly and clearly")
@@ -202,12 +225,10 @@ class WatsonxAiTextToSpeechModelTest {
 
 			WatsonxAiTextToSpeechRequest captured = captor.getValue();
 			assertThat(captured.input()).isEqualTo("Customized speech");
-			assertThat(captured.model()).isEqualTo("ibm/granite-speech"); // inherited
-																			// from
-																			// default
-			assertThat(captured.voice()).isEqualTo("en-US_MichaelV3Voice"); // overridden
-			assertThat(captured.speed()).isEqualTo(1.5); // overridden
-			assertThat(captured.responseFormat()).isEqualTo("wav"); // overridden
+			assertThat(captured.model()).isEqualTo("tts-model");
+			assertThat(captured.voice()).isEqualTo("override-voice");
+			assertThat(captured.speed()).isEqualTo(1.5);
+			assertThat(captured.responseFormat()).isEqualTo("wav");
 			assertThat(captured.instructions()).isEqualTo("Speak slowly and clearly");
 		}
 
@@ -255,6 +276,11 @@ class WatsonxAiTextToSpeechModelTest {
 			assertThat(responses).hasSize(2);
 			assertThat(responses.get(0).getResult().getOutput()).isEqualTo(chunk1);
 			assertThat(responses.get(1).getResult().getOutput()).isEqualTo(chunk2);
+
+			ArgumentCaptor<WatsonxAiTextToSpeechRequest> captor = ArgumentCaptor
+				.forClass(WatsonxAiTextToSpeechRequest.class);
+			verify(textToSpeechApi).stream(captor.capture());
+			assertThat(captor.getValue().streamFormat()).isEqualTo("audio");
 		}
 
 		@Test
@@ -274,6 +300,16 @@ class WatsonxAiTextToSpeechModelTest {
 			assertThatThrownBy(() -> speechModel.stream((TextToSpeechPrompt) null))
 				.isInstanceOf(IllegalArgumentException.class)
 				.hasMessageContaining("TextToSpeechPrompt must not be null");
+		}
+
+		@Test
+		void streamWithoutModelOrVoiceFailsEarly() {
+			WatsonxAiTextToSpeechModel modelWithoutDefaults = new WatsonxAiTextToSpeechModel(textToSpeechApi);
+
+			assertThatThrownBy(() -> modelWithoutDefaults.stream(new TextToSpeechPrompt("Hello")))
+				.isInstanceOf(IllegalArgumentException.class)
+				.hasMessageContaining("speech model must be configured");
+			verifyNoInteractions(textToSpeechApi);
 		}
 
 	}

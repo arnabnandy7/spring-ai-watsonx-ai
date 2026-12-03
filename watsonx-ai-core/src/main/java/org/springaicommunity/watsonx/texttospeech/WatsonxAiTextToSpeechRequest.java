@@ -21,10 +21,10 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.util.Assert;
 
 /**
- * Request for the watsonx.ai gateway text-to-speech API.
+ * Request for the watsonx.ai gateway text-to-speech API ({@code CreateSpeechRequest}).
  *
  * @author Arnab Nandy
- * @since 1.2.0
+ * @since 2.2.0
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public final class WatsonxAiTextToSpeechRequest {
@@ -34,6 +34,10 @@ public final class WatsonxAiTextToSpeechRequest {
 	public static final double MIN_SPEED = 0.25;
 
 	public static final double MAX_SPEED = 4.0;
+
+	public static final String STREAM_FORMAT_AUDIO = "audio";
+
+	public static final String STREAM_FORMAT_SSE = "sse";
 
 	@JsonProperty("input")
 	private String input;
@@ -53,11 +57,8 @@ public final class WatsonxAiTextToSpeechRequest {
 	@JsonProperty("instructions")
 	private String instructions;
 
-	@JsonProperty("project_id")
-	private String projectId;
-
-	@JsonProperty("space_id")
-	private String spaceId;
+	@JsonProperty("stream_format")
+	private String streamFormat;
 
 	public WatsonxAiTextToSpeechRequest() {
 	}
@@ -66,6 +67,8 @@ public final class WatsonxAiTextToSpeechRequest {
 		Assert.hasText(builder.input, "input must not be empty");
 		Assert.isTrue(builder.input.length() <= MAX_INPUT_LENGTH,
 				"input must not exceed " + MAX_INPUT_LENGTH + " characters");
+		Assert.hasText(builder.model, "model must not be empty");
+		Assert.hasText(builder.voice, "voice must not be empty");
 		if (builder.speed != null) {
 			Assert.isTrue(builder.speed >= MIN_SPEED && builder.speed <= MAX_SPEED,
 					"speed must be between " + MIN_SPEED + " and " + MAX_SPEED);
@@ -77,8 +80,7 @@ public final class WatsonxAiTextToSpeechRequest {
 		this.speed = builder.speed;
 		this.responseFormat = builder.responseFormat;
 		this.instructions = builder.instructions;
-		this.projectId = builder.projectId;
-		this.spaceId = builder.spaceId;
+		this.streamFormat = builder.streamFormat;
 	}
 
 	public String input() {
@@ -105,12 +107,8 @@ public final class WatsonxAiTextToSpeechRequest {
 		return this.instructions;
 	}
 
-	public String projectId() {
-		return this.projectId;
-	}
-
-	public String spaceId() {
-		return this.spaceId;
+	public String streamFormat() {
+		return this.streamFormat;
 	}
 
 	public static Builder builder() {
@@ -124,8 +122,7 @@ public final class WatsonxAiTextToSpeechRequest {
 			.speed(this.speed)
 			.responseFormat(this.responseFormat)
 			.instructions(this.instructions)
-			.projectId(this.projectId)
-			.spaceId(this.spaceId);
+			.streamFormat(this.streamFormat);
 	}
 
 	public static final class Builder {
@@ -142,9 +139,7 @@ public final class WatsonxAiTextToSpeechRequest {
 
 		private String instructions;
 
-		private String projectId;
-
-		private String spaceId;
+		private String streamFormat;
 
 		private Builder() {
 		}
@@ -179,13 +174,8 @@ public final class WatsonxAiTextToSpeechRequest {
 			return this;
 		}
 
-		public Builder projectId(String projectId) {
-			this.projectId = projectId;
-			return this;
-		}
-
-		public Builder spaceId(String spaceId) {
-			this.spaceId = spaceId;
+		public Builder streamFormat(String streamFormat) {
+			this.streamFormat = streamFormat;
 			return this;
 		}
 

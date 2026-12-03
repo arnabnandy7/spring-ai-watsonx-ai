@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
  * Unit tests for {@link WatsonxAiTextToSpeechOptions}.
  *
  * @author Arnab Nandy
- * @since 1.2.0
+ * @since 2.2.0
  */
 class WatsonxAiTextToSpeechOptionsTest {
 

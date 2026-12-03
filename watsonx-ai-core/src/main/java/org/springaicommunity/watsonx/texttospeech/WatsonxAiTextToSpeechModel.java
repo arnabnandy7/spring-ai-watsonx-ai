@@ -36,7 +36,7 @@ import reactor.core.publisher.Flux;
  * providing access to watsonx.ai text-to-speech services via the model gateway.
  *
  * @author Arnab Nandy
- * @since 1.2.0
+ * @since 2.2.0
  */
 public class WatsonxAiTextToSpeechModel implements TextToSpeechModel {
 
@@ -79,14 +79,12 @@ public class WatsonxAiTextToSpeechModel implements TextToSpeechModel {
 		Assert.notNull(prompt.getInstructions(), "Instructions must not be null");
 		Assert.hasText(prompt.getInstructions().getText(), "Prompt must contain text to convert to speech");
 
-		WatsonxAiTextToSpeechRequest request = createRequest(prompt);
+		WatsonxAiTextToSpeechRequest request = createRequest(prompt, null);
 
 		byte[] audioData = RetryUtils.execute(this.retryTemplate, () -> {
 			ResponseEntity<byte[]> response = this.watsonxAiTextToSpeechApi.textToSpeech(request);
 			if (response == null || response.getBody() == null) {
-				if (logger.isWarnEnabled()) {
-					logger.warn("No speech response returned for request: {}", request);
-				}
+				logger.debug("No speech response returned for request: {}", request);
 				return new byte[0];
 			}
 			return response.getBody();
@@ -101,14 +99,17 @@ public class WatsonxAiTextToSpeechModel implements TextToSpeechModel {
 		Assert.notNull(prompt.getInstructions(), "Instructions must not be null");
 		Assert.hasText(prompt.getInstructions().getText(), "Prompt must contain text to convert to speech");
 
-		WatsonxAiTextToSpeechRequest request = createRequest(prompt);
+		WatsonxAiTextToSpeechRequest request = createRequest(prompt, WatsonxAiTextToSpeechRequest.STREAM_FORMAT_AUDIO);
 
 		return RetryUtils.execute(this.retryTemplate, () -> this.watsonxAiTextToSpeechApi.stream(request)
 			.map(bytes -> new TextToSpeechResponse(List.of(new Speech(bytes)))));
 	}
 
-	private WatsonxAiTextToSpeechRequest createRequest(TextToSpeechPrompt prompt) {
+	private WatsonxAiTextToSpeechRequest createRequest(TextToSpeechPrompt prompt, String streamFormat) {
 		WatsonxAiTextToSpeechOptions mergedOptions = mergeOptions(prompt);
+		Assert.hasText(mergedOptions.getModel(),
+				"A speech model must be configured via default options or prompt options");
+		Assert.hasText(mergedOptions.getVoice(), "A voice must be configured via default options or prompt options");
 
 		return WatsonxAiTextToSpeechRequest.builder()
 			.input(prompt.getInstructions().getText())
@@ -117,6 +118,7 @@ public class WatsonxAiTextToSpeechModel implements TextToSpeechModel {
 			.speed(mergedOptions.getSpeed())
 			.responseFormat(mergedOptions.getResponseFormat())
 			.instructions(mergedOptions.getInstructions())
+			.streamFormat(streamFormat)
 			.build();
 	}
 

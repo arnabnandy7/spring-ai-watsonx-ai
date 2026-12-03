@@ -16,17 +16,28 @@
 
 package org.springaicommunity.watsonx.texttospeech;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
 import java.util.List;
 import java.util.function.Consumer;
 import org.springaicommunity.watsonx.auth.WatsonxAiAuthentication;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.ResponseErrorHandler;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -34,7 +45,7 @@ import reactor.core.publisher.Mono;
  * API implementation of watsonx.ai gateway text-to-speech API.
  *
  * @author Arnab Nandy
- * @since 1.2.0
+ * @since 2.2.0
  */
 public class WatsonxAiTextToSpeechApi {
 
@@ -48,24 +59,20 @@ public class WatsonxAiTextToSpeechApi {
 
 	private final WatsonxAiAuthentication watsonxAiAuthentication;
 
+	private final ResponseErrorHandler responseErrorHandler;
+
 	private final String speechEndpoint;
-
-	private final String projectId;
-
-	private final String spaceId;
 
 	private final String version;
 
 	public WatsonxAiTextToSpeechApi(final String baseUrl, final String speechEndpoint, final String version,
-			final String projectId, final String spaceId, final String apiKey,
-			final RestClient.Builder restClientBuilder, final WebClient.Builder webClientBuilder,
+			final String apiKey, final RestClient.Builder restClientBuilder, final WebClient.Builder webClientBuilder,
 			final ResponseErrorHandler responseErrorHandler) {
 
 		this.speechEndpoint = speechEndpoint;
 		this.version = version;
-		this.projectId = projectId;
-		this.spaceId = spaceId;
 		this.watsonxAiAuthentication = new WatsonxAiAuthentication(apiKey);
+		this.responseErrorHandler = responseErrorHandler;
 
 		final Consumer<HttpHeaders> defaultHeaders = headers -> {
 			headers.setAccept(List.of(MediaType.ALL));
@@ -79,13 +86,6 @@ public class WatsonxAiTextToSpeechApi {
 		this.webClient = webClientBuilder.baseUrl(baseUrl).defaultHeaders(defaultHeaders).build();
 	}
 
-	public WatsonxAiTextToSpeechApi(final String baseUrl, final String speechEndpoint, final String version,
-			final String projectId, final String apiKey, final RestClient.Builder restClientBuilder,
-			final WebClient.Builder webClientBuilder, final ResponseErrorHandler responseErrorHandler) {
-		this(baseUrl, speechEndpoint, version, projectId, null, apiKey, restClientBuilder, webClientBuilder,
-				responseErrorHandler);
-	}
-
 	/**
 	 * Synchronous call to watsonx.ai text-to-speech gateway API.
 	 * @param request the text-to-speech request
@@ -93,8 +93,6 @@ public class WatsonxAiTextToSpeechApi {
 	 */
 	public ResponseEntity<byte[]> textToSpeech(final WatsonxAiTextToSpeechRequest request) {
 		Assert.notNull(request, "Watsonx.ai text-to-speech request cannot be null");
-
-		WatsonxAiTextToSpeechRequest payload = preparePayload(request);
 
 		return this.restClient.post().uri(uriBuilder -> {
 			uriBuilder.path(this.speechEndpoint);
@@ -105,7 +103,7 @@ public class WatsonxAiTextToSpeechApi {
 		})
 			.header(HttpHeaders.AUTHORIZATION, "Bearer " + this.watsonxAiAuthentication.getAccessToken())
 			.contentType(MediaType.APPLICATION_JSON)
-			.body(payload)
+			.body(request)
 			.retrieve()
 			.toEntity(byte[].class);
 	}
@@ -118,9 +116,10 @@ public class WatsonxAiTextToSpeechApi {
 	public Flux<byte[]> stream(final WatsonxAiTextToSpeechRequest request) {
 		Assert.notNull(request, "Watsonx.ai text-to-speech request cannot be null");
 
-		WatsonxAiTextToSpeechRequest payload = preparePayload(request);
+		WatsonxAiTextToSpeechRequest payload = StringUtils.hasText(request.streamFormat()) ? request
+				: request.toBuilder().streamFormat(WatsonxAiTextToSpeechRequest.STREAM_FORMAT_AUDIO).build();
 
-		return this.webClient.post().uri(uriBuilder -> {
+		return Flux.defer(() -> this.webClient.post().uri(uriBuilder -> {
 			uriBuilder.path(this.speechEndpoint);
 			if (StringUtils.hasText(this.version)) {
 				uriBuilder.queryParam("version", this.version);
@@ -132,18 +131,72 @@ public class WatsonxAiTextToSpeechApi {
 			.accept(MediaType.ALL)
 			.body(Mono.just(payload), WatsonxAiTextToSpeechRequest.class)
 			.retrieve()
-			.bodyToFlux(byte[].class);
+			.onStatus(HttpStatusCode::isError, this::toStreamError)
+			.bodyToFlux(byte[].class));
 	}
 
-	private WatsonxAiTextToSpeechRequest preparePayload(WatsonxAiTextToSpeechRequest request) {
-		WatsonxAiTextToSpeechRequest.Builder builder = request.toBuilder();
-		if (request.projectId() == null && StringUtils.hasText(this.projectId)) {
-			builder.projectId(this.projectId);
+	private Mono<Throwable> toStreamError(final ClientResponse response) {
+		return response.bodyToMono(byte[].class)
+			.onErrorReturn(ex -> !(ex instanceof Error), new byte[0])
+			.defaultIfEmpty(new byte[0])
+			.map(body -> toError(response.request().getURI(), response.request().getMethod(), response.request(),
+					response.statusCode(), response.headers().asHttpHeaders(), body));
+	}
+
+	private Throwable toError(final URI uri, final HttpMethod method, final HttpRequest request,
+			final HttpStatusCode status, final HttpHeaders headers, final byte[] body) {
+		BufferedClientHttpResponse bufferedResponse = new BufferedClientHttpResponse(status, headers, body);
+		try {
+			if (this.responseErrorHandler.hasError(bufferedResponse)) {
+				this.responseErrorHandler.handleError(uri, method, bufferedResponse);
+			}
 		}
-		if (request.spaceId() == null && StringUtils.hasText(this.spaceId)) {
-			builder.spaceId(this.spaceId);
+		catch (IOException | RuntimeException ex) {
+			return ex;
 		}
-		return builder.build();
+		return WebClientResponseException.create(status, bufferedResponse.getStatusText(), headers, body, null,
+				request);
+	}
+
+	private static final class BufferedClientHttpResponse implements ClientHttpResponse {
+
+		private final HttpStatusCode status;
+
+		private final HttpHeaders headers;
+
+		private final byte[] body;
+
+		private BufferedClientHttpResponse(final HttpStatusCode status, final HttpHeaders headers, final byte[] body) {
+			this.status = status;
+			this.headers = headers;
+			this.body = body;
+		}
+
+		@Override
+		public HttpStatusCode getStatusCode() {
+			return this.status;
+		}
+
+		@Override
+		public String getStatusText() {
+			HttpStatus resolved = HttpStatus.resolve(this.status.value());
+			return resolved != null ? resolved.getReasonPhrase() : "";
+		}
+
+		@Override
+		public HttpHeaders getHeaders() {
+			return this.headers;
+		}
+
+		@Override
+		public InputStream getBody() {
+			return new ByteArrayInputStream(this.body);
+		}
+
+		@Override
+		public void close() {
+		}
+
 	}
 
 }

@@ -25,7 +25,7 @@ import org.springframework.ai.audio.tts.TextToSpeechOptions;
  * Text-to-speech options for watsonx.ai.
  *
  * @author Arnab Nandy
- * @since 1.2.0
+ * @since 2.2.0
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class WatsonxAiTextToSpeechOptions implements TextToSpeechOptions {

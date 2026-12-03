@@ -22,7 +22,9 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springaicommunity.watsonx.chat.WatsonxAiChatRequest.TextChatParameterFunction;
@@ -30,10 +32,13 @@ import org.springaicommunity.watsonx.chat.WatsonxAiChatRequest.TextChatParameter
 import org.springaicommunity.watsonx.chat.message.TextChatMessage;
 import org.springaicommunity.watsonx.chat.message.TextChatMessage.TextChatFunctionCall;
 import org.springaicommunity.watsonx.chat.message.user.TextChatUserContent;
+import org.springaicommunity.watsonx.chat.util.ChatRole;
 import org.springaicommunity.watsonx.chat.util.JsonArgumentsNormalizer;
+import org.springaicommunity.watsonx.util.WatsonxAiWarnings;
 import org.springaicommunity.watsonx.chat.util.ToolType;
 import org.springaicommunity.watsonx.chat.util.audio.AudioFormat;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -83,6 +88,13 @@ public class WatsonxAiChatModel implements ChatModel {
 
 	private static final JsonHelper JSON_HELPER = new JsonHelper();
 
+	/**
+	 * Finish reasons that carry a complete tool call. A named tool choice finishes with
+	 * {@code "stop"} instead of {@code "tool_calls"}; a tool call cut off by the token
+	 * limit ({@code "length"}) has incomplete JSON arguments and must be dropped.
+	 */
+	private static final Set<String> TOOL_CALL_FINISH_REASONS = Set.of("tool_calls", "stop");
+
 	private final WatsonxAiChatApi watsonxAiChatApi;
 
 	private final WatsonxAiChatOptions defaultOptions;
@@ -127,6 +139,7 @@ public class WatsonxAiChatModel implements ChatModel {
 
 	private ChatResponse internalCall(Prompt prompt, ChatResponse previousChatResponse) {
 		WatsonxAiChatRequest createRequest = createRequest(prompt);
+		String deploymentId = deploymentIdOf(prompt);
 
 		ChatModelObservationContext observationContext = ChatModelObservationContext.builder()
 			.prompt(prompt)
@@ -138,18 +151,21 @@ public class WatsonxAiChatModel implements ChatModel {
 					this.observationRegistry)
 			.observe(() -> {
 				ResponseEntity<WatsonxAiChatResponse> completionEntity = RetryUtils.execute(this.retryTemplate,
-						() -> this.watsonxAiChatApi.chat(createRequest));
+						() -> (deploymentId != null) ? this.watsonxAiChatApi.deploymentChat(deploymentId, createRequest)
+								: this.watsonxAiChatApi.chat(createRequest));
 
 				var chatCompletion = completionEntity.getBody();
 
 				if (chatCompletion == null) {
-					logger.warn("No chat completion returned for prompt: {}", prompt);
+					// At debug level, as Spring AI does: the prompt can carry sensitive
+					// data
+					logger.debug("No chat completion returned for prompt: {}", prompt);
 					return new ChatResponse(List.of());
 				}
 
 				List<WatsonxAiChatResponse.TextChatResultChoice> choices = chatCompletion.choices();
 				if (choices == null) {
-					logger.warn("No choices returned for prompt: {}", prompt);
+					logger.debug("No choices returned for prompt: {}", prompt);
 					return new ChatResponse(List.of());
 				}
 
@@ -181,7 +197,10 @@ public class WatsonxAiChatModel implements ChatModel {
 		return Flux.deferContextual(contextView -> {
 			WatsonxAiChatRequest request = createRequest(prompt);
 
-			Flux<WatsonxAiChatStream> completionChunks = this.watsonxAiChatApi.stream(request);
+			String deploymentId = deploymentIdOf(prompt);
+			Flux<WatsonxAiChatStream> completionChunks = (deploymentId != null)
+					? this.watsonxAiChatApi.deploymentStream(deploymentId, request)
+					: this.watsonxAiChatApi.stream(request);
 
 			final ChatModelObservationContext observationContext = ChatModelObservationContext.builder()
 				.prompt(prompt)
@@ -227,13 +246,19 @@ public class WatsonxAiChatModel implements ChatModel {
 	private Generation buildGeneration(WatsonxAiChatResponse.TextChatResultChoice choice, Map<String, Object> metadata,
 			WatsonxAiChatRequest request) {
 
-		// Only process tool calls when finish reason is "tool_calls"
+		// Take the tool calls only when the model finished them: "tool_calls", or "stop"
+		// for a named tool choice. A tool call cut off by the token limit ("length") has
+		// incomplete JSON arguments and must be dropped, as before this fix.
 		List<AssistantMessage.ToolCall> toolCalls = List.of();
-		if ("tool_calls".equals(choice.finishReason()) && choice.message().toolCalls() != null) {
-			toolCalls = choice.message().toolCalls().stream().map(toolCall -> {
-				return new AssistantMessage.ToolCall(toolCall.id(), "function", toolCall.function().name(),
-						JsonArgumentsNormalizer.normalize(toolCall.function().arguments()));
-			}).toList();
+		if (choice.finishReason() != null && TOOL_CALL_FINISH_REASONS.contains(choice.finishReason())
+				&& choice.message().toolCalls() != null) {
+			toolCalls = choice.message()
+				.toolCalls()
+				.stream()
+				.filter(toolCall -> toolCall.function() != null && StringUtils.hasText(toolCall.function().name()))
+				.map(toolCall -> new AssistantMessage.ToolCall(toolCall.id(), "function", toolCall.function().name(),
+						JsonArgumentsNormalizer.normalize(toolCall.function().arguments())))
+				.toList();
 		}
 
 		var generationMetadataBuilder = ChatGenerationMetadata.builder()
@@ -257,13 +282,16 @@ public class WatsonxAiChatModel implements ChatModel {
 	private Generation buildGenerationFromStream(WatsonxAiChatStream.TextChatResultChoiceStream choice,
 			Map<String, Object> metadata, WatsonxAiChatRequest request) {
 
-		// Only process tool calls when finish reason is "tool_calls"
-		// Note: Normalization is already done in WatsonxAiChatChunkMerger for streaming
+		// Take the tool calls only when the model finished them: "tool_calls", or "stop"
+		// for a named tool choice. A tool call cut off by the token limit ("length") has
+		// incomplete JSON arguments and must be dropped, as before this fix.
 		List<AssistantMessage.ToolCall> toolCalls = List.of();
-		if ("tool_calls".equals(choice.finishReason()) && choice.delta().toolCalls() != null) {
+		if (choice.finishReason() != null && TOOL_CALL_FINISH_REASONS.contains(choice.finishReason())
+				&& choice.delta() != null && choice.delta().toolCalls() != null) {
 			toolCalls = choice.delta()
 				.toolCalls()
 				.stream()
+				.filter(toolCall -> toolCall.function() != null && StringUtils.hasText(toolCall.function().name()))
 				.map(toolCall -> new AssistantMessage.ToolCall(toolCall.id(), "function", toolCall.function().name(),
 						JsonArgumentsNormalizer.normalize(toolCall.function().arguments())))
 				.toList();
@@ -288,7 +316,14 @@ public class WatsonxAiChatModel implements ChatModel {
 	}
 
 	private WatsonxAiChatRequest createRequest(Prompt prompt) {
-		List<TextChatMessage> chatMessages = prompt.getInstructions().stream().map(message -> {
+		WatsonxAiChatOptions requestOptions = (WatsonxAiChatOptions) Objects.requireNonNull(prompt.getOptions());
+
+		// A deployment rejects system messages, so their text goes into the first user
+		// message
+		List<Message> messages = (deploymentIdOf(prompt) != null) ? withoutSystemMessages(prompt.getInstructions())
+				: prompt.getInstructions();
+
+		List<TextChatMessage> chatMessages = messages.stream().map(message -> {
 			if (MessageType.ASSISTANT.equals(message.getMessageType())) {
 				var assistantMessage = (AssistantMessage) message;
 
@@ -301,7 +336,10 @@ public class WatsonxAiChatModel implements ChatModel {
 
 					return List.of(new TextChatMessage(assistantMessage.getText(), null, null, toolCalls));
 				}
-				return List.of(new TextChatMessage(assistantMessage.getText(), null));
+				// The role must be explicit: TextChatMessage(String, String) is a system
+				// message
+				return List
+					.of(new TextChatMessage(ChatRole.ASSISTANT, null, assistantMessage.getText(), null, null, null));
 			}
 			else if (MessageType.SYSTEM.equals(message.getMessageType())) {
 
@@ -338,7 +376,31 @@ public class WatsonxAiChatModel implements ChatModel {
 			throw new IllegalArgumentException("Unsupported message type: " + message.getMessageType());
 		}).flatMap(List::stream).toList();
 
-		WatsonxAiChatOptions requestOptions = (WatsonxAiChatOptions) Objects.requireNonNull(prompt.getOptions());
+		// A named tool choice or "required" forces a tool call: after a tool result,
+		// leave it out so the model can answer, or it calls the tool again on every turn
+		// of the tool calling loop. Worked out once and used for both a model and a
+		// deployment request.
+		boolean afterToolResult = !prompt.getInstructions().isEmpty() && MessageType.TOOL
+			.equals(prompt.getInstructions().get(prompt.getInstructions().size() - 1).getMessageType());
+		boolean forcedToolChoiceOption = "required".equals(requestOptions.getToolChoiceOption());
+		String toolChoiceOption = (afterToolResult && forcedToolChoiceOption) ? null
+				: requestOptions.getToolChoiceOption();
+		WatsonxAiChatRequest.TextChatToolChoiceTool toolChoice = afterToolResult ? null
+				: requestOptions.getToolChoice();
+
+		if (StringUtils.hasText(requestOptions.getDeploymentId())) {
+			// A deployment decides the model and its parameters: watsonx.ai rejects any
+			// other field than messages, tools and the tool choice
+			WatsonxAiChatRequest.Builder deploymentRequestBuilder = WatsonxAiChatRequest.builder()
+				.messages(chatMessages)
+				.toolChoiceOption(toolChoiceOption)
+				.toolChoice(toolChoice);
+			List<TextChatParameterTool> tools = requestTools(requestOptions);
+			if (!tools.isEmpty()) {
+				deploymentRequestBuilder.tools(tools);
+			}
+			return deploymentRequestBuilder.build();
+		}
 
 		WatsonxAiChatRequest.Builder requestBuilder = WatsonxAiChatRequest.builder()
 			.messages(chatMessages)
@@ -346,28 +408,125 @@ public class WatsonxAiChatModel implements ChatModel {
 			.temperature(requestOptions.getTemperature())
 			.topP(requestOptions.getTopP())
 			.maxTokens(requestOptions.getMaxTokens())
+			.maxCompletionTokens(requestOptions.getMaxCompletionTokens())
 			.n(requestOptions.getN())
 			.presencePenalty(requestOptions.getPresencePenalty())
 			.frequencyPenalty(requestOptions.getFrequencyPenalty())
 			.stopSequences(requestOptions.getStopSequences())
 			.logprobs(requestOptions.getLogprobs())
 			.topLogprobs(requestOptions.getTopLogprobs())
+			.logitBias(requestOptions.getLogitBias())
+			.seed(requestOptions.getSeed())
+			.timeLimit(requestOptions.getTimeLimit())
 			.responseFormat(requestOptions.getResponseFormat())
-			.reasoningEffort(requestOptions.getReasoningEffort());
+			.guidedChoice(requestOptions.getGuidedChoice())
+			.guidedRegex(requestOptions.getGuidedRegex())
+			.guidedGrammar(requestOptions.getGuidedGrammar())
+			.guidedJson(requestOptions.getGuidedJson())
+			.chatTemplateKwargs(requestOptions.getChatTemplateKwargs())
+			.includeReasoning(requestOptions.includeReasoningIfSet())
+			.reasoningEffort(requestOptions.getReasoningEffort())
+			.toolChoiceOption(toolChoiceOption)
+			.toolChoice(toolChoice)
+			.additionalProperties(requestOptions.getAdditionalProperties());
 
-		List<ToolDefinition> toolDefinitions = this.toolCallingManager.resolveToolDefinitions(requestOptions);
-		if (!CollectionUtils.isEmpty(toolDefinitions)) {
-			requestBuilder.tools(this.getFunctionTools(toolDefinitions));
+		List<TextChatParameterTool> tools = requestTools(requestOptions);
+		if (!tools.isEmpty()) {
+			requestBuilder.tools(tools);
 		}
 
 		return requestBuilder.build();
 	}
 
-	private Prompt buildRequestPrompt(Prompt prompt) {
-		if (prompt.getOptions() == null) {
-			return prompt.mutate().chatOptions(this.getOptions()).build();
+	/**
+	 * The tools from tool callbacks, then the options' own tools. On the same name, the
+	 * tool callback wins, because it's the one that can run.
+	 */
+	private List<TextChatParameterTool> requestTools(WatsonxAiChatOptions requestOptions) {
+		List<TextChatParameterTool> tools = new ArrayList<>();
+		List<ToolDefinition> toolDefinitions = this.toolCallingManager.resolveToolDefinitions(requestOptions);
+		if (!CollectionUtils.isEmpty(toolDefinitions)) {
+			tools.addAll(this.getFunctionTools(toolDefinitions));
 		}
-		return prompt;
+		if (!CollectionUtils.isEmpty(requestOptions.getTools())) {
+			Set<String> names = tools.stream().map(tool -> tool.function().name()).collect(Collectors.toSet());
+			requestOptions.getTools()
+				.stream()
+				.filter(tool -> tool.function() == null || !names.contains(tool.function().name()))
+				.forEach(tools::add);
+		}
+		return tools;
+	}
+
+	/**
+	 * Moves the text of the system messages to the start of the first user message,
+	 * because watsonx.ai rejects a system message in a deployment request
+	 * ({@code Deployment text chat request cannot contain 'system' role in 'messages'}).
+	 * The other messages keep their order. Without a user message, a user message with
+	 * the system text takes the place of the first system message.
+	 * @param messages the messages of the prompt
+	 * @return the messages without system messages
+	 */
+	static List<Message> withoutSystemMessages(List<Message> messages) {
+		List<Message> systemMessages = messages.stream()
+			.filter(message -> MessageType.SYSTEM.equals(message.getMessageType()))
+			.toList();
+		if (systemMessages.isEmpty()) {
+			return messages;
+		}
+		String systemText = systemMessages.stream()
+			.map(Message::getText)
+			.filter(StringUtils::hasText)
+			.collect(Collectors.joining("\n\n"));
+
+		List<Message> result = new ArrayList<>();
+		boolean systemTextAdded = !StringUtils.hasText(systemText);
+		int firstSystemIndex = -1;
+		for (int i = 0; i < messages.size(); i++) {
+			Message message = messages.get(i);
+			if (MessageType.SYSTEM.equals(message.getMessageType())) {
+				if (firstSystemIndex < 0) {
+					firstSystemIndex = i;
+				}
+				continue;
+			}
+			if (!systemTextAdded && message instanceof UserMessage userMessage) {
+				String userText = userMessage.getText();
+				result.add(userMessage.mutate()
+					.text(StringUtils.hasText(userText) ? systemText + "\n\n" + userText : systemText)
+					.build());
+				systemTextAdded = true;
+				continue;
+			}
+			result.add(message);
+		}
+		if (!systemTextAdded) {
+			// No message before the first system message is a system message, so its
+			// index is also its place among the other messages
+			result.add(firstSystemIndex, new UserMessage(systemText));
+		}
+		if (StringUtils.hasText(systemText)) {
+			logger.debug("watsonx.ai deployments don't accept system messages: put {} system message(s) into the "
+					+ "first user message", systemMessages.size());
+		}
+		return result;
+	}
+
+	private static String deploymentIdOf(Prompt prompt) {
+		String deploymentId = (prompt.getOptions() instanceof WatsonxAiChatOptions options) ? options.getDeploymentId()
+				: null;
+		return StringUtils.hasText(deploymentId) ? deploymentId : null;
+	}
+
+	private Prompt buildRequestPrompt(Prompt prompt) {
+		// Start from the default options and take every value the prompt's options set,
+		// as ChatClient does, so a call with its own options (e.g. only a temperature)
+		// still gets the default model or deployment
+		WatsonxAiChatOptions.Builder options = this.getOptions().mutate();
+		if (prompt.getOptions() != null) {
+			options.combineWith(prompt.getOptions().mutate());
+		}
+		return prompt.mutate().chatOptions(options.build()).build();
 	}
 
 	private TextChatUserContent mapToUserMediaContent(Media media) {
@@ -402,8 +561,8 @@ public class WatsonxAiChatModel implements ChatModel {
 		}
 
 		if (mediaContentData instanceof byte[] bytes) {
-			// This is mainly used for image and video URL content.
-			return String.format("%s;base64,%s", mimeType.toString(), Base64.getEncoder().encodeToString(bytes));
+			// A data URL, used for image and video content
+			return String.format("data:%s;base64,%s", mimeType.toString(), Base64.getEncoder().encodeToString(bytes));
 		}
 
 		throw new IllegalArgumentException(
@@ -442,6 +601,9 @@ public class WatsonxAiChatModel implements ChatModel {
 		// Add warnings if present
 		if (result.system() != null && result.system().warnings() != null) {
 			builder.keyValue("warnings", result.system().warnings());
+			result.system()
+				.warnings()
+				.forEach(warning -> WatsonxAiWarnings.log(result.model(), warning.id(), warning.message()));
 		}
 
 		return builder.build();
@@ -459,6 +621,9 @@ public class WatsonxAiChatModel implements ChatModel {
 		// Add warnings if present
 		if (result.system() != null && result.system().warnings() != null) {
 			builder.keyValue("warnings", result.system().warnings());
+			result.system()
+				.warnings()
+				.forEach(warning -> WatsonxAiWarnings.log(result.model(), warning.id(), warning.message()));
 		}
 
 		return builder.build();

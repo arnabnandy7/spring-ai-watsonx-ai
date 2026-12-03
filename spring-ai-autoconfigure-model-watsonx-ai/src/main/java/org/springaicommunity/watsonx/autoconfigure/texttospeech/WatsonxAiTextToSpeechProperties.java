@@ -25,7 +25,7 @@ import org.springframework.boot.context.properties.NestedConfigurationProperty;
  * Configuration properties for watsonx.ai Text to Speech Model.
  *
  * @author Arnab Nandy
- * @since 1.2.0
+ * @since 2.2.0
  */
 @ConfigurationProperties(WatsonxAiTextToSpeechProperties.CONFIG_PREFIX)
 public class WatsonxAiTextToSpeechProperties {

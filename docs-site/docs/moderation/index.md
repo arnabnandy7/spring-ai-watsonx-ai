@@ -21,7 +21,7 @@ Check [Maven Central](https://central.sonatype.com/search?namespace=org.springai
 <dependency>
     <groupId>org.springaicommunity</groupId>
     <artifactId>spring-ai-starter-model-watsonx-ai</artifactId>
-    <version>2.0.0</version>
+    <version>2.1.1</version>
 </dependency>
 ```
 
@@ -29,7 +29,7 @@ Or to your Gradle `build.gradle` build file:
 
 ```groovy
 dependencies {
-    implementation 'org.springaicommunity:spring-ai-starter-model-watsonx-ai:2.0.0'
+    implementation 'org.springaicommunity:spring-ai-starter-model-watsonx-ai:2.1.1'
 }
 ```
 
@@ -43,7 +43,8 @@ The prefix `spring.ai.watsonx.ai` is used as the property prefix that lets you c
 | :-------------------------------- | :---------------------------------------------- | :-------------------------------- |
 | `spring.ai.watsonx.ai.base-url`   | The URL to connect to                           | https://us-south.ml.cloud.ibm.com |
 | `spring.ai.watsonx.ai.api-key`    | The IBM Cloud API Key                           | -                                 |
-| `spring.ai.watsonx.ai.project-id` | The Watsonx.ai project ID used for API requests | -                                 |
+| `spring.ai.watsonx.ai.project-id` | The Watsonx.ai project ID used for API requests. Set either this or `space-id`, not both | -                                 |
+| `spring.ai.watsonx.ai.space-id`   | The Watsonx.ai deployment space ID used for API requests. Set either this or `project-id`, not both | -                                 |
 
 :::tip
 You can obtain your IBM Cloud API key from the IBM Cloud console and create a project in Watsonx.ai to get your project ID.
@@ -164,7 +165,7 @@ Add the `watsonx-ai-core` dependency to your project's Maven `pom.xml` file:
 <dependency>
     <groupId>org.springaicommunity</groupId>
     <artifactId>watsonx-ai-core</artifactId>
-    <version>2.0.0</version>
+    <version>2.1.1</version>
 </dependency>
 ```
 
@@ -172,7 +173,7 @@ or to your Gradle `build.gradle` build file:
 
 ```groovy
 dependencies {
-    implementation 'org.springaicommunity:watsonx-ai-core:1.0.0'
+    implementation 'org.springaicommunity:watsonx-ai-core:2.1.1'
 }
 ```
 
@@ -185,6 +186,7 @@ WatsonxAiModerationApi watsonxAiModerationApi = new WatsonxAiModerationApi(
     "/ml/v1/text/detection",              // textDetectionEndpoint
     "2025-10-01",                         // version
     System.getenv("WATSONX_PROJECT_ID"),  // projectId
+    null,                                 // spaceId (set exactly one of projectId and spaceId)
     System.getenv("WATSONX_API_KEY"),     // apiKey
     RestClient.builder(),                  // restClientBuilder
     new DefaultResponseErrorHandler()      // responseErrorHandler

@@ -40,7 +40,7 @@ import org.springframework.web.reactive.function.client.WebClient;
  * Auto-configures watsonx.ai text-to-speech services as part of Spring AI.
  *
  * @author Arnab Nandy
- * @since 1.2.0
+ * @since 2.2.0
  */
 @AutoConfiguration(after = { RestClientAutoConfiguration.class, WebClientAutoConfiguration.class,
 		SpringAiRetryAutoConfiguration.class })
@@ -65,8 +65,8 @@ public class WatsonxAiTextToSpeechAutoConfiguration {
 			ResponseErrorHandler responseErrorHandler) {
 
 		return new WatsonxAiTextToSpeechApi(connectionProperties.getBaseUrl(), speechProperties.getSpeechEndpoint(),
-				speechProperties.getVersion(), connectionProperties.getProjectId(), connectionProperties.getSpaceId(),
-				connectionProperties.getApiKey(), restClientObjectProvider.getIfAvailable(RestClient::builder),
+				speechProperties.getVersion(), connectionProperties.getApiKey(),
+				restClientObjectProvider.getIfAvailable(RestClient::builder),
 				webClientObjectProvider.getIfAvailable(WebClient::builder), responseErrorHandler);
 	}
 

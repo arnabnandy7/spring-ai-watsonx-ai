@@ -28,7 +28,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
  * Unit tests for {@link WatsonxAiTextToSpeechAutoConfiguration}.
  *
  * @author Arnab Nandy
- * @since 1.2.0
+ * @since 2.2.0
  */
 class WatsonxAiTextToSpeechAutoConfigurationTest {
 
@@ -52,10 +52,9 @@ class WatsonxAiTextToSpeechAutoConfigurationTest {
 	}
 
 	@Test
-	void textToSpeechEnabledByDefaultWithCredentials() {
+	void textToSpeechEnabledByDefaultWithoutProjectOrSpaceId() {
 		this.contextRunner
 			.withPropertyValues("spring.ai.watsonx.ai.api-key=test-api-key",
-					"spring.ai.watsonx.ai.project-id=test-project-id",
 					"spring.ai.watsonx.ai.base-url=https://us-south.ml.cloud.ibm.com")
 			.run(context -> {
 				assertThat(context).hasSingleBean(WatsonxAiTextToSpeechApi.class);
@@ -67,11 +66,11 @@ class WatsonxAiTextToSpeechAutoConfigurationTest {
 	void textToSpeechWithOptions() {
 		this.contextRunner
 			.withPropertyValues("spring.ai.watsonx.ai.api-key=test-api-key",
-					"spring.ai.watsonx.ai.project-id=test-project-id",
 					"spring.ai.watsonx.ai.text-to-speech.options.model=custom-tts-model",
 					"spring.ai.watsonx.ai.text-to-speech.options.voice=custom-voice",
 					"spring.ai.watsonx.ai.text-to-speech.options.speed=1.25",
-					"spring.ai.watsonx.ai.text-to-speech.options.response-format=wav")
+					"spring.ai.watsonx.ai.text-to-speech.options.response-format=wav",
+					"spring.ai.watsonx.ai.text-to-speech.options.instructions=Speak clearly")
 			.run(context -> {
 				assertThat(context).hasSingleBean(WatsonxAiTextToSpeechModel.class);
 				WatsonxAiTextToSpeechModel model = context.getBean(WatsonxAiTextToSpeechModel.class);
@@ -79,6 +78,7 @@ class WatsonxAiTextToSpeechAutoConfigurationTest {
 				assertThat(model.getOptions().getVoice()).isEqualTo("custom-voice");
 				assertThat(model.getOptions().getSpeed()).isEqualTo(1.25);
 				assertThat(model.getOptions().getResponseFormat()).isEqualTo("wav");
+				assertThat(model.getOptions().getInstructions()).isEqualTo("Speak clearly");
 			});
 	}
 

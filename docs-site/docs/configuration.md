@@ -44,25 +44,25 @@ spring:
         chat:
           enabled: true
           options:
-            model: ibm/granite-3-3-8b-instruct
+            model: ibm/granite-4-h-small
             temperature: 0.7
         embedding:
           enabled: true
           options:
-            model: ibm/slate-125m-english-rtrvr
+            model: ibm/granite-embedding-278m-multilingual
         moderation:
           enabled: true
         rerank:
           enabled: true
           options:
-            model: cross-encoder/ms-marco-minilm-l-12-v2
+            model: intfloat/multilingual-e5-large
         text-extraction:
           enabled: true
         text-to-speech:
           enabled: true
           options:
-            model: ibm/granite-speech
-            voice: en-US_AllisonV3Voice
+            model: <your-tts-model>
+            voice: <your-voice>
             response-format: mp3
             speed: 1.0
 ```
@@ -109,15 +109,15 @@ Configure chat model specific properties:
 
 | Property                                                  | Default                        | Description                                   |
 | :-------------------------------------------------------- | :----------------------------- | :-------------------------------------------- |
-| `spring.ai.watsonx.ai.chat.options.model`                 | `ibm/granite-3-3-8b-instruct`  | The foundation model to use                   |
+| `spring.ai.watsonx.ai.chat.options.model`                 | `ibm/granite-4-h-small`  | The foundation model to use                   |
 | `spring.ai.watsonx.ai.chat.options.temperature`           | `0.7`                          | Sampling temperature (0.0 to 2.0)             |
-| `spring.ai.watsonx.ai.chat.options.max-completion-tokens` | `1024`                         | Maximum number of tokens to generate          |
+| `spring.ai.watsonx.ai.chat.options.max-completion-tokens` | not set (watsonx.ai's default) | Maximum number of tokens to generate          |
 | `spring.ai.watsonx.ai.chat.options.top-p`                 | `1.0`                          | Nucleus sampling parameter                    |
 | `spring.ai.watsonx.ai.chat.options.stop-sequences`        | `[]`                           | List of sequences that stop generation        |
 | `spring.ai.watsonx.ai.chat.options.presence-penalty`      | `0.0`                          | Presence penalty (-2.0 to 2.0)                |
-| `spring.ai.watsonx.ai.chat.options.frequency-penalty`     | `0.0`                          | Frequency penalty (-2.0 to 2.0)               |
+| `spring.ai.watsonx.ai.chat.options.frequency-penalty`     | not set (watsonx.ai's default) | Frequency penalty (-2.0 to 2.0)               |
 | `spring.ai.watsonx.ai.chat.options.n`                     | `1`                            | Number of chat completion choices to generate |
-| `spring.ai.watsonx.ai.chat.options.logprobs`              | `false`                        | Whether to return log probabilities           |
+| `spring.ai.watsonx.ai.chat.options.logprobs`              | not set (watsonx.ai's default) | Whether to return log probabilities           |
 
 Example configuration:
 
@@ -128,7 +128,7 @@ spring:
       ai:
         chat:
           options:
-            model: meta-llama/llama-3-70b-instruct
+            model: meta-llama/llama-3-3-70b-instruct
             temperature: 0.3
             max-completion-tokens: 2048
             top-p: 0.9
@@ -143,7 +143,7 @@ Configure embedding model specific properties:
 
 | Property                                                       | Default                        | Description                               |
 | :------------------------------------------------------------- | :----------------------------- | :---------------------------------------- |
-| `spring.ai.watsonx.ai.embedding.options.model`                 | `ibm/slate-125m-english-rtrvr` | The embedding model to use                |
+| `spring.ai.watsonx.ai.embedding.options.model`                 | `ibm/granite-embedding-278m-multilingual` | The embedding model to use                |
 | `spring.ai.watsonx.ai.embedding.options.truncate-input-tokens` | `null`                         | Truncate input if it exceeds model limits |
 
 Example configuration:
@@ -155,29 +155,11 @@ spring:
       ai:
         embedding:
           options:
-            model: ibm/slate-30m-english-rtrvr
+            model: ibm/granite-embedding-278m-multilingual
             truncate-input-tokens: true
 ```
 
 ## Advanced Configuration
-
-### Custom HTTP Client Configuration
-
-You can customize the HTTP client used for API calls:
-
-```java
-@Configuration
-public class WatsonxAiConfiguration {
-
-    @Bean
-    @ConditionalOnMissingBean
-    public WebClient watsonxAiWebClient() {
-        return WebClient.builder()
-            .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(1024 * 1024))
-            .build();
-    }
-}
-```
 
 ### Retry Configuration
 
@@ -186,31 +168,30 @@ Configure retry behavior for failed requests:
 ```yaml
 spring:
   ai:
-    watsonx:
-      ai:
-        retry:
-          max-attempts: 3
-          backoff:
-            delay: 1000ms
-            multiplier: 2.0
-            max-delay: 10000ms
+    retry:
+      max-attempts: 3
+      backoff:
+        initial-interval: 1000ms
+        multiplier: 2
+        max-interval: 10000ms
 ```
 
-### Connection Pool Configuration
+The retry properties are Spring AI's shared `spring.ai.retry.*` properties, not watsonx.ai specific ones.
 
-Configure connection pooling for better performance:
+### HTTP Client Configuration
 
-```yaml
-spring:
-  ai:
-    watsonx:
-      ai:
-        connection:
-          pool:
-            max-connections: 100
-            max-connections-per-route: 20
-            connection-timeout: 30000ms
-            read-timeout: 60000ms
+The watsonx.ai APIs are called with Spring's `RestClient` (and `WebClient` for chat streaming), built from the `RestClient.Builder` and `WebClient.Builder` beans. Connection pools, timeouts and codec limits are configured on those builders, for example with a `RestClientCustomizer` or `WebClientCustomizer` bean, and not with watsonx.ai properties.
+
+```java
+@Configuration
+public class WatsonxAiHttpClientConfiguration {
+
+    @Bean
+    public WebClientCustomizer watsonxAiWebClientCustomizer() {
+        return builder -> builder
+            .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(1024 * 1024));
+    }
+}
 ```
 
 ## Multiple Model Configurations
@@ -224,30 +205,36 @@ public class MultiModelConfiguration {
     @Bean
     @Primary
     public WatsonxAiChatModel defaultChatModel(WatsonxAiChatApi chatApi) {
-        return new WatsonxAiChatModel(chatApi,
-            WatsonxAiChatOptions.builder()
-                .withModel("ibm/granite-3-3-8b-instruct")
-                .withTemperature(0.7)
-                .build());
+        return WatsonxAiChatModel.builder()
+            .watsonxAiChatApi(chatApi)
+            .options(WatsonxAiChatOptions.builder()
+                .model("ibm/granite-4-h-small")
+                .temperature(0.7)
+                .build())
+            .build();
     }
 
     @Bean("creativeChatModel")
     public WatsonxAiChatModel creativeChatModel(WatsonxAiChatApi chatApi) {
-        return new WatsonxAiChatModel(chatApi,
-            WatsonxAiChatOptions.builder()
-                .withModel("meta-llama/llama-3-70b-instruct")
-                .withTemperature(1.2)
-                .withMaxCompletionTokens(2048)
-                .build());
+        return WatsonxAiChatModel.builder()
+            .watsonxAiChatApi(chatApi)
+            .options(WatsonxAiChatOptions.builder()
+                .model("meta-llama/llama-3-3-70b-instruct")
+                .temperature(1.2)
+                .maxCompletionTokens(2048)
+                .build())
+            .build();
     }
 
     @Bean("analyticalChatModel")
     public WatsonxAiChatModel analyticalChatModel(WatsonxAiChatApi chatApi) {
-        return new WatsonxAiChatModel(chatApi,
-            WatsonxAiChatOptions.builder()
-                .withModel("ibm/granite-20b-code-instruct")
-                .withTemperature(0.1)
-                .build());
+        return WatsonxAiChatModel.builder()
+            .watsonxAiChatApi(chatApi)
+            .options(WatsonxAiChatOptions.builder()
+                .model("ibm/granite-20b-code-instruct")
+                .temperature(0.1)
+                .build())
+            .build();
     }
 }
 ```
@@ -309,15 +296,15 @@ spring:
           options:
             temperature: 0.3 # More deterministic for production
             max-completion-tokens: 2048 # Longer responses for production use
-        retry:
-          max-attempts: 5 # More retries in production
+    retry:
+      max-attempts: 5 # More retries in production
 ```
 
 ## Configuration Validation
 
 Spring Boot will validate your configuration on startup. Common configuration errors include:
 
-- Missing required properties (api-key, url, project-id)
+- Setting both `spring.ai.watsonx.ai.project-id` and `spring.ai.watsonx.ai.space-id`, or neither of them. watsonx.ai needs exactly one on every request, so the application fails to start and names the properties to fix. Blank values count as not set. See [Upgrading: project ID and space ID are checked at startup](#upgrading-project-id-and-space-id-are-checked-at-startup).
 - Invalid model names
 - Out-of-range parameter values
 - Network connectivity issues
@@ -330,6 +317,42 @@ logging:
     org.springaicommunity.watsonx: DEBUG
     org.springframework.ai: DEBUG
 ```
+
+### Upgrading: project ID and space ID are checked at startup
+
+In 2.0.x, an application with both `project-id` and `space-id`, or neither, started normally, and only its first watsonx.ai request failed. Now it fails at startup. This also affects applications that start but never call watsonx.ai, such as a `@SpringBootTest` or a CI profile that only sets `api-key`, and applications that get both IDs from two profiles.
+
+With neither ID, the startup report says:
+
+```
+Invalid value '...' for configuration property 'spring.ai.watsonx.ai.project-id' (...). Validation failed for the following reason:
+
+watsonx.ai needs a project or a space. Set spring.ai.watsonx.ai.project-id or spring.ai.watsonx.ai.space-id.
+```
+
+With both:
+
+```
+The following configuration properties are mutually exclusive:
+
+	spring.ai.watsonx.ai.project-id
+	spring.ai.watsonx.ai.space-id
+```
+
+To fix it, do one of these:
+
+- **Set exactly one** of `spring.ai.watsonx.ai.project-id` and `spring.ai.watsonx.ai.space-id`.
+- **Turn off the watsonx.ai models the application doesn't use,** for example in a test or CI profile. With all of them off, no ID is needed:
+
+  ```properties
+  spring.ai.model.chat=none
+  spring.ai.model.embedding=none
+  spring.ai.model.moderation=none
+  spring.ai.watsonx.ai.rerank.enabled=false
+  spring.ai.watsonx.ai.text-extraction.enabled=false
+  ```
+
+- **Define your own watsonx.ai API beans** (`WatsonxAiChatApi` and the others). The check runs only for the API beans the auto-configuration creates.
 
 ## Security Considerations
 
@@ -347,7 +370,7 @@ spring:
     watsonx:
       ai:
         api-key: ${WATSONX_AI_API_KEY:#{null}}
-        url: ${WATSONX_AI_URL:#{null}}
+        base-url: ${WATSONX_AI_URL:#{null}}
         project-id: ${WATSONX_AI_PROJECT_ID:#{null}}
 
 # Fail startup if required properties are missing
